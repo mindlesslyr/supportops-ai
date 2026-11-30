@@ -18,6 +18,12 @@ Include, when possible:
 - suggested mitigation
 - whether the issue is already public
 
+## Vulnerability scanning and suppressions
+
+CI blocks known Python dependency vulnerabilities and `HIGH` or `CRITICAL` vulnerabilities in the built API image. Scanner versions and local reproduction commands are documented in `README.md`.
+
+A finding may be suppressed only in `security/vulnerability-allowlist.json`, with the scanner name, exact vulnerability ID, expiry date no more than 90 days away, and a concrete rationale. Expired, overlong, or malformed entries fail CI. Suppressions are temporary risk acceptances, not permanent fixes; upgrade the affected dependency or base image and remove the entry as soon as a fix is usable.
+
 ## Deployment scope
 
 The included Docker Compose stack is for local development. It binds services to loopback, but it is not a complete internet-facing production deployment. Production operators must add TLS, network controls, secret management, rate limits, backups, monitoring, and a supported database and queue strategy.
