@@ -143,16 +143,60 @@ Development ports are bound only to `127.0.0.1`: API 8000, Qdrant 6333, and n8n 
 
 An existing Qdrant collection must use the configured embedding dimension and cosine distance; startup fails with a clear mismatch error otherwise.
 
+## Vulnerability scanning
+
+CI audits resolved Python dependencies with `pip-audit==2.10.1` and scans the built API image with Trivy `v0.76.2`. The dependency audit fails on any known vulnerability. The image scan includes OS and Python packages and fails on `HIGH` or `CRITICAL` findings, including findings without an available fix. Scanner caches are reused by pip and the pinned Trivy action.
+
+Run the dependency audit locally:
+
+```bash
+python -m pip install -r requirements-security.txt
+python scripts/vulnerability_policy.py pip-audit
+```
+
+Reproduce the container scan with the pinned Trivy image:
+
+```bash
+docker build --tag supportops-ai:scan .
+python scripts/vulnerability_policy.py write-trivy-ignore \
+  --output .trivyignore.generated
+docker run --rm \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  -v supportops-trivy-cache:/root/.cache/trivy \
+  -v "$PWD/.trivyignore.generated:/work/.trivyignore:ro" \
+  aquasec/trivy:0.76.2 image \
+  --db-repository ghcr.io/aquasecurity/trivy-db:2 \
+  --scanners vuln \
+  --severity HIGH,CRITICAL \
+  --exit-code 1 \
+  --ignorefile /work/.trivyignore \
+  supportops-ai:scan
+```
+
+Temporary suppressions live in `security/vulnerability-allowlist.json`. Every entry must name its scanner (`pip-audit` or `trivy`), vulnerability ID, ISO expiry date no more than 90 days away, and a one-line rationale. The policy script rejects missing fields, unknown fields, duplicate IDs, overlong exceptions, and expired suppressions before either scanner runs. Remove an entry as soon as the dependency or base image can be upgraded.
+
+Example shape only:
+
+```json
+{
+  "scanner": "trivy",
+  "id": "CVE-YYYY-NNNNN",
+  "expires": "2027-01-31",
+  "reason": "Upstream fix is scheduled for the next base-image release."
+}
+```
+
 ## Verification
 
 ```bash
 source .venv/bin/activate
 python -m pytest -q
-python -m compileall -q app tests
+python -m compileall -q app tests scripts
 ruff check .
 mypy app --ignore-missing-imports
-bandit -q -r app
+bandit -q -r app scripts
 python -m json.tool n8n/supportops-workflow.json >/dev/null
+python scripts/vulnerability_policy.py validate
 ```
 
 Tests use temporary embedded Qdrant and SQLite and need no paid service. Treat ingested text as untrusted. Never commit `.env`, databases, vector data, API keys, webhook secrets, customer content, or n8n credentials.

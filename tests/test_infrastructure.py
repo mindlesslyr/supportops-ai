@@ -58,6 +58,67 @@ def test_compose_is_local_only_and_uses_readiness():
     assert services["n8n"]["environment"]["N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS"] == "true"
 
 
-def test_api_container_runs_as_non_root():
+def test_api_container_runs_as_non_root_on_a_pinned_patched_base():
     dockerfile = (ROOT / "Dockerfile").read_text()
+    assert dockerfile.startswith(
+        "FROM python:3.12-alpine3.23@sha256:"
+        "9a7b46da82fe49a9118e0aa7e35ac3b831aa53ad4f4ebf3e16654732bc958a62\n"
+    )
+    assert "RUN apk upgrade --no-cache" in dockerfile
+    assert "addgroup -S supportops" in dockerfile
+    assert "adduser -S -G supportops" in dockerfile
     assert "USER supportops" in dockerfile
+    dockerignore = (ROOT / ".dockerignore").read_text().splitlines()
+    assert ".trivyignore.generated" in dockerignore
+
+
+def test_vulnerability_scans_are_pinned_cached_and_blocking():
+    workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text())
+    jobs = workflow["jobs"]
+
+    requirements = (ROOT / "requirements-security.txt").read_text().splitlines()
+    assert requirements == ["pip-audit==2.10.1"]
+
+    dependency_steps = jobs["dependency-audit"]["steps"]
+    dependency_commands = "\n".join(
+        step.get("run", "") for step in dependency_steps if isinstance(step, dict)
+    )
+    assert "scripts/vulnerability_policy.py pip-audit" in dependency_commands
+
+    image_steps = jobs["container-image-scan"]["steps"]
+    image_commands = "\n".join(
+        step.get("run", "") for step in image_steps if isinstance(step, dict)
+    )
+    assert "docker build --tag supportops-ai:scan ." in image_commands
+    assert "scripts/vulnerability_policy.py write-trivy-ignore" in image_commands
+    assert "--output .trivyignore.generated" in image_commands
+    assert (
+        'docker run --rm --entrypoint python supportops-ai:scan -c "import app.main"'
+        in image_commands
+    )
+
+    trivy_step = next(
+        step for step in image_steps if str(step.get("uses", "")).startswith("aquasecurity/trivy-action@")
+    )
+    assert trivy_step["uses"] == (
+        "aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25"
+    )
+    assert trivy_step["env"] == {
+        "TRIVY_DB_REPOSITORY": "ghcr.io/aquasecurity/trivy-db:2"
+    }
+    assert trivy_step["with"] == {
+        "image-ref": "supportops-ai:scan",
+        "version": "v0.76.2",
+        "format": "table",
+        "exit-code": "1",
+        "ignore-unfixed": "false",
+        "vuln-type": "os,library",
+        "severity": "HIGH,CRITICAL",
+        "scanners": "vuln",
+        "cache": "true",
+        "cache-dir": ".cache/trivy",
+        "trivyignores": ".trivyignore.generated",
+    }
+    ignore_path = Path(trivy_step["with"]["trivyignores"])
+    cache_path = Path(trivy_step["with"]["cache-dir"])
+    assert cache_path not in ignore_path.parents

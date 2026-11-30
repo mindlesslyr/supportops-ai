@@ -23,10 +23,10 @@ jobs:
           cache: pip
       - run: pip install -r requirements-dev.txt
       - run: python -m pytest -q
-      - run: python -m compileall -q app tests
+      - run: python -m compileall -q app tests scripts
       - run: ruff check .
       - run: mypy app --ignore-missing-imports
-      - run: bandit -q -r app
+      - run: bandit -q -r app scripts
       - run: python -m json.tool n8n/supportops-workflow.json >/dev/null
       - name: Validate Docker Compose configuration
         env:
@@ -36,3 +36,47 @@ jobs:
           N8N_DB_PASSWORD: ci-database-password
           N8N_ENCRYPTION_KEY: ci-encryption-key
         run: docker compose config -q
+
+  dependency-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-security.txt
+      - run: pip install -r requirements-security.txt
+      - name: Audit Python dependencies
+        run: python scripts/vulnerability_policy.py pip-audit
+
+  container-image-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build API image
+        run: docker build --tag supportops-ai:scan .
+      - name: Prepare time-bounded Trivy suppressions
+        run: >-
+          python scripts/vulnerability_policy.py write-trivy-ignore
+          --output .trivyignore.generated
+      - name: Smoke-test API image imports
+        run: docker run --rm --entrypoint python supportops-ai:scan -c "import app.main"
+      - name: Scan API image
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        env:
+          TRIVY_DB_REPOSITORY: ghcr.io/aquasecurity/trivy-db:2
+        with:
+          image-ref: supportops-ai:scan
+          version: v0.76.2
+          format: table
+          exit-code: "1"
+          ignore-unfixed: "false"
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+          scanners: vuln
+          cache: "true"
+          cache-dir: .cache/trivy
+          trivyignores: .trivyignore.generated
