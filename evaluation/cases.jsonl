@@ -1,0 +1,5 @@
+{"id":"refund-window","question":"How many days do I have to return a purchase and request a refund?","expected_document_ids":["refunds"]}
+{"id":"forgot-password","question":"Where do I reset a forgotten password using the verification code?","expected_document_ids":["password-reset"]}
+{"id":"parcel-status","question":"How can I track my shipped parcel and estimated delivery date?","expected_document_ids":["shipping-tracking"]}
+{"id":"get-invoice","question":"Where can I download the PDF invoice for a completed payment?","expected_document_ids":["invoice-download"]}
+{"id":"stop-renewal","question":"How do I cancel my subscription before the next renewal?","expected_document_ids":["cancel-subscription"]}
