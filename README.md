@@ -143,6 +143,23 @@ Development ports are bound only to `127.0.0.1`: API 8000, Qdrant 6333, and n8n 
 
 An existing Qdrant collection must use the configured embedding dimension and cosine distance; startup fails with a clear mismatch error otherwise.
 
+## Retrieval evaluation
+
+Run the versioned offline retrieval benchmark with the same chunking, hash embeddings, and Qdrant vector-store path used by the application:
+
+```bash
+python -m scripts.evaluate_retrieval \
+  --corpus evaluation/corpus.jsonl \
+  --cases evaluation/cases.jsonl \
+  --top-k 1
+```
+
+The command creates an isolated temporary embedded-Qdrant index, prints deterministic JSON, and reports per-case rankings plus aggregate hit rate, recall@k, and mean reciprocal rank. It needs no API key, paid model, or running Docker stack.
+
+Corpus rows require `id`, `title`, and `content`; `source` and `metadata` are optional. Case rows require `id`, `question`, and a non-empty `expected_document_ids` list. The loader rejects malformed rows, wrong field types, duplicate IDs, and references to documents that are not present in the corpus with a source file and line number.
+
+The included sample is a small wiring probe, not a claim about production retrieval quality. Add representative, reviewed support questions before using the metrics to compare chunking or embedding changes.
+
 ## Vulnerability scanning
 
 CI audits resolved Python dependencies with `pip-audit==2.10.1` and scans the built API image with Trivy `v0.76.2`. The dependency audit fails on any known vulnerability. The image scan includes OS and Python packages and fails on `HIGH` or `CRITICAL` findings, including findings without an available fix. Scanner caches are reused by pip and the pinned Trivy action.
@@ -197,6 +214,10 @@ mypy app --ignore-missing-imports
 bandit -q -r app scripts
 python -m json.tool n8n/supportops-workflow.json >/dev/null
 python scripts/vulnerability_policy.py validate
+python -m scripts.evaluate_retrieval \
+  --corpus evaluation/corpus.jsonl \
+  --cases evaluation/cases.jsonl \
+  --top-k 1 >/dev/null
 ```
 
 Tests use temporary embedded Qdrant and SQLite and need no paid service. Treat ingested text as untrusted. Never commit `.env`, databases, vector data, API keys, webhook secrets, customer content, or n8n credentials.
