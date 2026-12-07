@@ -3,6 +3,7 @@ import json
 import sys
 from pathlib import Path
 
+from app.config import EmbeddingBackend
 from app.retrieval_evaluation import (
     EvaluationDataError,
     EvaluationRuntimeError,
@@ -19,7 +20,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--corpus", type=Path, required=True)
     parser.add_argument("--cases", type=Path, required=True)
     parser.add_argument("--top-k", type=int, default=4)
-    parser.add_argument("--dimensions", type=int, default=384)
+    parser.add_argument(
+        "--embedding-backend",
+        choices=[backend.value for backend in EmbeddingBackend],
+        default=EmbeddingBackend.HASH.value,
+    )
+    parser.add_argument("--dimensions", type=int, default=384, help="Hash vector size.")
     parser.add_argument("--chunk-size", type=int, default=120)
     parser.add_argument("--chunk-overlap", type=int, default=20)
     return parser
@@ -37,6 +43,7 @@ def main(argv: list[str] | None = None) -> int:
             dimensions=args.dimensions,
             chunk_size=args.chunk_size,
             chunk_overlap=args.chunk_overlap,
+            embedding_backend=EmbeddingBackend(args.embedding_backend),
         )
     except (EvaluationDataError, EvaluationRuntimeError, OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)

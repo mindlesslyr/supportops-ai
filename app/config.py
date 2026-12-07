@@ -5,6 +5,8 @@ from pathlib import Path
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+DEFAULT_FASTEMBED_MODEL = "BAAI/bge-small-en-v1.5"
+
 
 class EmbeddingBackend(str, Enum):
     HASH = "hash"
@@ -27,7 +29,7 @@ class Settings(BaseSettings):
     database_path: str = "./data/supportops.db"
     embedding_backend: EmbeddingBackend = EmbeddingBackend.HASH
     embedding_dimensions: int = Field(default=384, ge=1, le=65536)
-    fastembed_model: str = "BAAI/bge-small-en-v1.5"
+    fastembed_model: str = DEFAULT_FASTEMBED_MODEL
     answer_provider: AnswerProviderName = AnswerProviderName.CONTEXT
     openai_base_url: str | None = None
     openai_api_key: str | None = None

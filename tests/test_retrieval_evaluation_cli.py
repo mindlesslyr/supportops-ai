@@ -1,5 +1,9 @@
 import json
+import sys
+from array import array
+from types import ModuleType
 
+from app.rag.embeddings import HashEmbeddingProvider
 from app.retrieval_evaluation import EvaluationRuntimeError
 from scripts.evaluate_retrieval import main
 
@@ -62,6 +66,41 @@ def test_cli_runs_retrieval_evaluation_and_prints_json(tmp_path, capsys):
         "refund-window",
         "password-reset",
     ]
+
+
+def test_cli_can_use_fastembed_without_changing_the_hash_default(
+    tmp_path, capsys, monkeypatch
+):
+    corpus = tmp_path / "corpus.jsonl"
+    cases = tmp_path / "cases.jsonl"
+    write_jsonl(corpus, [{"id": "doc", "title": "Refunds", "content": "Return policy"}])
+    write_jsonl(
+        cases, [{"id": "case", "question": "Return policy", "expected_document_ids": ["doc"]}]
+    )
+
+    # Keep the CLI test offline; only the model download/inference is replaced.
+    models = []
+
+    class LocalEmbedding:
+        def __init__(self, model_name):
+            models.append(model_name)
+
+        def embed(self, texts):
+            return [array("f", vector) for vector in HashEmbeddingProvider(8).embed(texts)]
+
+    fastembed = ModuleType("fastembed")
+    monkeypatch.setattr(fastembed, "TextEmbedding", LocalEmbedding, raising=False)
+    monkeypatch.setitem(sys.modules, "fastembed", fastembed)
+    args = ["--corpus", str(corpus), "--cases", str(cases)]
+
+    assert main(args) == 0
+    assert models == []
+    capsys.readouterr()
+
+    assert main([*args, "--embedding-backend", "fastembed"]) == 0
+    assert models == ["BAAI/bge-small-en-v1.5"]
+    report = json.loads(capsys.readouterr().out)
+    assert report["cases"][0]["retrieved_document_ids"] == ["doc"]
 
 
 def test_cli_reports_input_errors_without_traceback(tmp_path, capsys):

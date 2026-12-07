@@ -145,7 +145,7 @@ An existing Qdrant collection must use the configured embedding dimension and co
 
 ## Retrieval evaluation
 
-Run the versioned offline retrieval benchmark with the same chunking, hash embeddings, and Qdrant vector-store path used by the application:
+Run the retrieval benchmark with the app's chunking and Qdrant search. The default hash backend works offline:
 
 ```bash
 python -m scripts.evaluate_retrieval \
@@ -158,7 +158,21 @@ The command creates an isolated temporary embedded-Qdrant index, prints determin
 
 Corpus rows require `id`, `title`, and `content`; `source` and `metadata` are optional. Case rows require `id`, `question`, and a non-empty `expected_document_ids` list. The loader rejects malformed rows, wrong field types, duplicate IDs, and references to documents that are not present in the corpus with a source file and line number.
 
-The included sample is a small wiring probe, not a claim about production retrieval quality. Add representative, reviewed support questions before using the metrics to compare chunking or embedding changes.
+`evaluation/cases.jsonl` is a small wiring probe. To try a harder set on the same corpus, replace the `--cases` path above with `evaluation/challenge_cases.jsonl`. It contains synthetic tickets with paraphrases, typos, and competing policy cues. Neither set measures production retrieval quality; add representative, reviewed support questions before making decisions based on the benchmark.
+
+To compare FastEmbed against the hash baseline, run the same questions with both backends:
+
+```bash
+python -m pip install fastembed
+for backend in hash fastembed; do
+  python -m scripts.evaluate_retrieval \
+    --corpus evaluation/corpus.jsonl \
+    --cases evaluation/challenge_cases.jsonl \
+    --top-k 1 --embedding-backend "$backend"
+done
+```
+
+FastEmbed downloads `BAAI/bge-small-en-v1.5` if it isn't cached. It runs inference locally and uses the model's vector size instead of `--dimensions`. Neither run changes `.env` or touches the running app's index.
 
 ## Vulnerability scanning
 

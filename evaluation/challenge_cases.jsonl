@@ -1,0 +1,10 @@
+{"id":"refund-to-original-card","question":"You got the item back yesterday. Will the money go onto the card I paid with?","expected_document_ids":["refunds"]}
+{"id":"refund-after-delivery","question":"The parcel came last week but it doesn't fit. Am I still in time to send it back?","expected_document_ids":["refunds"]}
+{"id":"password-typo","question":"cant remember my passwrod, how do i get back in?","expected_document_ids":["password-reset"]}
+{"id":"password-code-destination","question":"I hit forgot my login password. Which inbox should I check for that code?","expected_document_ids":["password-reset"]}
+{"id":"shipping-where-is-box","question":"Got the dispatch email but the box isn't here. Where do I see when it's due?","expected_document_ids":["shipping-tracking"]}
+{"id":"shipping-email-reference","question":"Which number in the email do I give the courier to look up my order?","expected_document_ids":["shipping-tracking"]}
+{"id":"invoice-after-return","question":"I already sent the item back, but accounting still needs a PDF of what I originally paid. Where do I get that?","expected_document_ids":["invoice-download"]}
+{"id":"invoice-expense-copy","question":"where can i grab an invioce for expenses? card was already charged","expected_document_ids":["invoice-download"]}
+{"id":"cancel-after-paying","question":"I already paid for this month. If I turn off auto-renew, can I keep using it until the month I've paid for ends?","expected_document_ids":["cancel-subscription"]}
+{"id":"cancel-not-refund","question":"I don't want my money back, I just don't want you to charge me again next month. Where do I turn that off?","expected_document_ids":["cancel-subscription"]}
