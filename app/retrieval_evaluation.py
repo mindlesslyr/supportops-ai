@@ -7,8 +7,9 @@ from typing import Any
 
 from qdrant_client import QdrantClient
 
+from app.config import DEFAULT_FASTEMBED_MODEL, EmbeddingBackend
 from app.rag.chunking import chunk_text
-from app.rag.embeddings import HashEmbeddingProvider
+from app.rag.embeddings import FastEmbedProvider, HashEmbeddingProvider
 from app.rag.vector_store import VectorStore
 
 
@@ -302,7 +303,10 @@ def evaluate_retrieval(
     dimensions: int = 384,
     chunk_size: int = 120,
     chunk_overlap: int = 20,
+    embedding_backend: EmbeddingBackend = EmbeddingBackend.HASH,
 ) -> dict[str, Any]:
+    if embedding_backend not in (EmbeddingBackend.HASH, EmbeddingBackend.FASTEMBED):
+        raise EvaluationDataError("embedding_backend must be hash or fastembed")
     if isinstance(top_k, bool) or not isinstance(top_k, int) or top_k <= 0:
         raise EvaluationDataError("top_k must be a positive integer")
     if isinstance(dimensions, bool) or not isinstance(dimensions, int) or dimensions <= 0:
@@ -324,7 +328,11 @@ def evaluate_retrieval(
 
     rankings: dict[str, list[str]] = {}
     try:
-        embeddings = HashEmbeddingProvider(dimensions)
+        embeddings = (
+            FastEmbedProvider(DEFAULT_FASTEMBED_MODEL)
+            if embedding_backend == EmbeddingBackend.FASTEMBED
+            else HashEmbeddingProvider(dimensions)
+        )
         with tempfile.TemporaryDirectory(prefix="supportops-eval-") as directory:
             client = QdrantClient(path=str(Path(directory) / "qdrant"))
             try:
