@@ -2,7 +2,7 @@ import hashlib
 import json
 import uuid
 
-from app.rag.answers import AnswerProvider
+from app.rag.answers import AnswerProvider, evidence_gap
 from app.rag.chunking import chunk_text
 from app.rag.vector_store import VectorStore
 from app.repositories import SQLiteRepository
@@ -168,12 +168,14 @@ class SupportService:
         question = question.strip()
         chunks = self.vectors.search(question, top_k)
         confidence = round(max((chunk.score for chunk in chunks), default=0.0), 4)
-        if not chunks or confidence < self.confidence_threshold:
+        review_reason = evidence_gap(question, chunks)
+        if review_reason or not chunks or confidence < self.confidence_threshold:
             return QueryResponse(
                 answer=INSUFFICIENT_CONTEXT,
                 citations=[],
                 confidence=confidence,
                 retrieved_chunks=chunks,
+                review_reason=review_reason or INSUFFICIENT_CONTEXT,
             )
         citations = [
             Citation(

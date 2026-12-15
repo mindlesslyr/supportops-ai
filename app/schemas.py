@@ -73,6 +73,7 @@ class QueryResponse(BaseModel):
     citations: list[Citation]
     confidence: float
     retrieved_chunks: list[RetrievedChunk]
+    review_reason: str | None = None
 
 
 class FeedbackCreate(BaseModel):
@@ -102,3 +103,4 @@ class WebhookResponse(BaseModel):
     answer: str | None = None
     confidence: float | None = None
     human_review: bool = False
+    review_reason: str | None = None

@@ -79,6 +79,77 @@ def test_ingest_list_query_and_citations(client):
     assert "knowledge base" in body["answer"]
 
 
+@pytest.fixture
+def reset_code_docs(client):
+    response = client.post(
+        "/documents",
+        json={
+            "title": "Reset your password",
+            "content": "Reset codes go to your account email.",
+            "source": "kb://reset-code",
+        },
+        headers=API_HEADERS,
+    )
+    assert response.status_code == 201
+
+
+def test_webhook_hands_off_when_reset_inbox_is_unavailable(client, reset_code_docs):
+    response = client.post(
+        "/webhooks/support",
+        json={
+            "ticket_id": "T-reset-recovery",
+            "message": "I can't access the inbox for my password reset code. How do I recover my account?",
+        },
+        headers={**API_HEADERS, "Idempotency-Key": "reset-recovery"},
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "human_review"
+    assert response.json()["answer"] is None
+    assert response.json()["review_reason"] == (
+        "The docs explain where the reset code is sent, but don’t provide a "
+        "recovery path for customers who can’t access that inbox."
+    )
+
+
+def test_webhook_answers_where_reset_code_is_sent(client, reset_code_docs):
+    response = client.post(
+        "/webhooks/support",
+        json={
+            "ticket_id": "T-reset-destination",
+            "message": "Which email address gets my password reset code?",
+        },
+        headers={**API_HEADERS, "Idempotency-Key": "reset-destination"},
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "answered"
+    assert "Reset codes go to your account email." in response.json()["answer"]
+    assert response.json()["review_reason"] is None
+
+
+def test_webhook_answers_when_docs_cover_recovery_without_email(client, reset_code_docs):
+    document = client.post(
+        "/documents",
+        json={
+            "title": "Account recovery",
+            "content": "Use recovery codes without your account email.",
+            "source": "kb://account-recovery",
+        },
+        headers=API_HEADERS,
+    )
+    assert document.status_code == 201
+    response = client.post(
+        "/webhooks/support",
+        json={
+            "ticket_id": "T-reset-alternative",
+            "message": "I can't access my account email. How do I recover my account?",
+        },
+        headers={**API_HEADERS, "Idempotency-Key": "reset-alternative"},
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "answered"
+    assert "Use recovery codes without your account email." in response.json()["answer"]
+
+
 def test_document_ingestion_replays_original_response(client):
     payload = {
         "title": "Refunds",
