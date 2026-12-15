@@ -3,7 +3,7 @@
 <img src="assets/supportops-ai-logo.png" alt="SupportOps AI logo" width="128">
 
 A local-first support automation MVP for document ingestion, Qdrant retrieval, grounded answers, feedback, and signed idempotent support webhooks.
-(pleasee note this is still a MVP)
+This is an MVP. The webhook can flag a ticket as `human_review`; the bundled n8n workflow returns that status but doesn’t create or assign a review ticket.
 
 Want to help? See [Contributing](CONTRIBUTING.md).
 
@@ -38,8 +38,16 @@ curl --fail-with-body -X POST http://127.0.0.1:8000/documents \
 curl --fail-with-body -X POST http://127.0.0.1:8000/query \
   -H "X-API-Key: $SUPPORTOPS_API_KEY" \
   -H 'Content-Type: application/json' \
-  -d '{"question":"How can I get a refund?","top_k":4}'
+  -d '{"question":"When are refunds available?","top_k":4}'
 ```
+
+With just the example refund document loaded, the final query returns:
+
+```text
+Based on the support knowledge base: Refunds are available within 30 days.
+```
+
+The response cites `kb://refunds`. This example uses the default local context provider and needs neither Docker nor a paid API key.
 
 `Idempotency-Key` is optional for backward compatibility but strongly recommended for
 `POST /documents`. Use one non-blank key of at most 256 characters per logical document
@@ -146,6 +154,14 @@ Development ports are bound only to `127.0.0.1`: API 8000, Qdrant 6333, and n8n 
 - `LOW_CONFIDENCE_THRESHOLD`: 0 through 1. Retrieval below it returns an insufficient-context answer without citations.
 
 An existing Qdrant collection must use the configured embedding dimension and cosine distance; startup fails with a clear mismatch error otherwise.
+
+## Answer and handoff evaluation
+
+```bash
+python -m scripts.evaluate_answers
+```
+
+This runs synthetic tickets against an isolated copy of the app. It checks webhook routing and prints the answers and `/query` evidence for manual review. With the app defaults, the baseline routed 7 of 12 cases correctly and missed 5 of the 6 expected handoffs. These cases are for regression testing, not an estimate of production accuracy.
 
 ## Retrieval evaluation
 
