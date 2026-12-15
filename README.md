@@ -259,3 +259,5 @@ Tests use temporary embedded Qdrant and SQLite and need no paid service. Treat i
 ## Limitations
 
 Hash embeddings are deterministic but less semantically accurate than production embeddings. Confidence is retrieval similarity, not calibrated probability. SQLite idempotency supports concurrent claims on one shared SQLite database, but a distributed production deployment should move this coordination to a server database or queue. Document-ingestion claims are not automatically stolen on a timer because Qdrant cannot fence a stale writer; a process crash while a claim is `processing` currently requires operator recovery. Multi-tenancy, background ingestion, document updates/deletes, reranking, and evaluation dashboards remain out of scope.
+
+please note that this README.md is written by an AI Agent
