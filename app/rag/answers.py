@@ -1,5 +1,6 @@
 import re
 from abc import ABC, abstractmethod
+from textwrap import shorten
 
 from app.schemas import RetrievedChunk
 
@@ -21,14 +22,40 @@ _ALTERNATE_RECOVERY_STEP = re.compile(
     r"(?:open|select|choose)\s+(?:the )?account recovery\b|"
     r"verify (?:your )?identity (?:with|using)\b)"
 )
+_SUPPORT_ACTION = re.compile(
+    r"(?:^|[.!?]\s*)(?:(?:can|could|would|will) you (?:please )?|please )"
+    r"(?P<verb>approve|cancel|change|correct|fix|issue|move|refund|reissue|"
+    r"replace|reschedule|reverse|send|ship|update|waive)\s+(?P<object>[^.!?\n]+)",
+    re.IGNORECASE,
+)
+_INFORMATION_TO_SEND = re.compile(
+    r"(?:me |us )?(?:(?:a|the|some) )?"
+    r"(?:directions|guidance|information|instructions|link|steps|details)\b",
+    re.IGNORECASE,
+)
+
+
+def _support_action_gap(question: str) -> str | None:
+    for match in _SUPPORT_ACTION.finditer(question):
+        verb, target = match.group("verb", "object")
+        if verb.casefold() == "send" and _INFORMATION_TO_SEND.match(target):
+            continue
+        # A general policy can't confirm whether support can perform an
+        # operation on the customer's specific case.
+        action = shorten(f"{verb.casefold()} {target}", width=140, placeholder="…")
+        return (
+            "The retrieved docs don’t establish whether support can take the requested "
+            f"action in this case: “{action}”."
+        )
+    return None
 
 
 def evidence_gap(question: str, chunks: list[RetrievedChunk]) -> str | None:
     # The offline provider can't infer arbitrary intent. Check explicit blocked
     # reset prerequisites against procedures in the retrieved text, not its score.
-    question = question.casefold().replace("’", "'")
-    if not (_RESET_REQUEST.search(question) and _INBOX_UNAVAILABLE.search(question)):
-        return None
+    normalized = question.casefold().replace("’", "'")
+    if not (_RESET_REQUEST.search(normalized) and _INBOX_UNAVAILABLE.search(normalized)):
+        return _support_action_gap(question)
 
     docs = [chunk.text.casefold().replace("’", "'") for chunk in chunks]
     for text in docs:

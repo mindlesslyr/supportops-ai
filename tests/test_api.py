@@ -150,6 +150,56 @@ def test_webhook_answers_when_docs_cover_recovery_without_email(client, reset_co
     assert "Use recovery codes without your account email." in response.json()["answer"]
 
 
+@pytest.fixture
+def appointment_docs(client):
+    response = client.post(
+        "/documents",
+        json={
+            "title": "View appointments",
+            "content": "View your appointment under Upcoming Visits.",
+            "source": "kb://appointments",
+        },
+        headers=API_HEADERS,
+    )
+    assert response.status_code == 201
+
+
+def test_webhook_hands_off_case_specific_action(client, appointment_docs):
+    response = client.post(
+        "/webhooks/support",
+        json={
+            "ticket_id": "T-appointment-change",
+            "message": "Could you move my Tuesday appointment to Thursday?",
+        },
+        headers={**API_HEADERS, "Idempotency-Key": "appointment-change"},
+    )
+    assert response.status_code == 200
+    result = response.json()
+    assert result["confidence"] > 0.01  # The fixture clears the retrieval gate.
+    assert result["status"] == "human_review"
+    assert result["answer"] is None
+    assert result["review_reason"] == (
+        "The retrieved docs don’t establish whether support can take the requested "
+        "action in this case: “move my Tuesday appointment to Thursday”."
+    )
+
+
+def test_webhook_answers_request_to_send_instructions(client, appointment_docs):
+    response = client.post(
+        "/webhooks/support",
+        json={
+            "ticket_id": "T-appointment-instructions",
+            "message": "Could you send me instructions for viewing my appointment?",
+        },
+        headers={**API_HEADERS, "Idempotency-Key": "appointment-instructions"},
+    )
+    assert response.status_code == 200
+    result = response.json()
+    assert result["status"] == "answered"
+    assert "View your appointment under Upcoming Visits." in result["answer"]
+    assert result["review_reason"] is None
+
+
 def test_document_ingestion_replays_original_response(client):
     payload = {
         "title": "Refunds",
