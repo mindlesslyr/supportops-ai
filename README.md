@@ -1,7 +1,11 @@
 # SupportOps AI
 
+<img src="assets/supportops-ai-logo.png" alt="SupportOps AI logo" width="128">
+
 A local-first support automation MVP for document ingestion, Qdrant retrieval, grounded answers, feedback, and signed idempotent support webhooks.
 (pleasee note this is still a MVP)
+
+Want to help? See [Contributing](CONTRIBUTING.md).
 
 ## Local setup
 
