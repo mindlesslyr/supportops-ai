@@ -4,7 +4,6 @@ from textwrap import shorten
 
 from app.schemas import RetrievedChunk
 
-
 _INBOX = r"\b(?:e-?mail|inbox|mailbox)\b"
 _INBOX_UNAVAILABLE = re.compile(
     rf"\b(?:can(?:'t|not)|could(?:n't| not)|unable to|no longer (?:can|have)|"
