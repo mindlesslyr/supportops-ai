@@ -200,6 +200,57 @@ def test_webhook_answers_request_to_send_instructions(client, appointment_docs):
     assert result["review_reason"] is None
 
 
+@pytest.fixture
+def refund_timing_docs(client):
+    response = client.post(
+        "/documents",
+        json={
+            "title": "Refund posting timeline",
+            "content": "Refunds usually post within five business days.",
+            "source": "kb://refund-timing",
+        },
+        headers=API_HEADERS,
+    )
+    assert response.status_code == 201
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Can you confirm when my refund will post?",
+        "The merchant issued the refund yesterday. Will it post before the weekend?",
+    ],
+)
+def test_webhook_hands_off_specific_refund_posting_date(client, refund_timing_docs, message):
+    response = client.post(
+        "/webhooks/support",
+        json={"ticket_id": "T-refund-date", "message": message},
+        headers={**API_HEADERS, "Idempotency-Key": "refund-date"},
+    )
+    assert response.status_code == 200
+    result = response.json()
+    assert result["confidence"] > 0.01  # A related timeline clears the retrieval gate.
+    assert result["status"] == "human_review"
+    assert result["answer"] is None
+    assert result["review_reason"] == (
+        "The docs describe the refund process but don’t establish when your bank "
+        "will post this specific refund."
+    )
+
+
+def test_webhook_answers_general_refund_timeline(client, refund_timing_docs):
+    response = client.post(
+        "/webhooks/support",
+        json={"ticket_id": "T-refund-timeline", "message": "When does my refund usually post?"},
+        headers={**API_HEADERS, "Idempotency-Key": "refund-timeline"},
+    )
+    assert response.status_code == 200
+    result = response.json()
+    assert result["status"] == "answered"
+    assert "Refunds usually post within five business days." in result["answer"]
+    assert result["review_reason"] is None
+
+
 def test_document_ingestion_replays_original_response(client):
     payload = {
         "title": "Refunds",

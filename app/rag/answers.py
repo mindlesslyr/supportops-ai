@@ -33,6 +33,34 @@ _INFORMATION_TO_SEND = re.compile(
     r"(?:directions|guidance|information|instructions|link|steps|details)\b",
     re.IGNORECASE,
 )
+_REFUND_REFERENCE = re.compile(r"\b(?:my|our|this|the) refund\b")
+_REFUND_POSTING = re.compile(
+    r"\b(?:post(?:s|ed|ing)?|credited|land|show up|come through|"
+    r"hit (?:my|our|the) (?:bank|card|account)|receive (?:my|our|this|the) refund)\b"
+)
+_TIMING_QUESTION = re.compile(r"\b(?:when|what (?:date|day)|how long|posting date|eta)\b")
+_TIMING_COMMITMENT = re.compile(
+    r"\b(?:will|can i expect|is it going to)\b.*\b(?:by|before|today|tomorrow|within)\b"
+)
+_GENERAL_TIMELINE = re.compile(r"\b(?:usually|typically|normally|on average|in general)\b")
+
+
+def _refund_timing_gap(question: str, chunks: list[RetrievedChunk]) -> str | None:
+    if not _REFUND_REFERENCE.search(question):
+        return None
+    # Tie timing intent to the posting event in the same clause. A policy's
+    # typical timeline cannot verify a particular bank transaction.
+    for clause in re.split(r"[.!?;\n]", question):
+        if not _REFUND_POSTING.search(clause):
+            continue
+        if _TIMING_COMMITMENT.search(clause) or (
+            _TIMING_QUESTION.search(clause) and not _GENERAL_TIMELINE.search(clause)
+        ):
+            missing = "when your bank will post this specific refund."
+            if any(re.search(r"\brefunds?\b", chunk.text, re.IGNORECASE) for chunk in chunks):
+                return f"The docs describe the refund process but don’t establish {missing}"
+            return f"The retrieved docs don’t establish {missing}"
+    return None
 
 
 def _support_action_gap(question: str) -> str | None:
@@ -55,7 +83,7 @@ def evidence_gap(question: str, chunks: list[RetrievedChunk]) -> str | None:
     # reset prerequisites against procedures in the retrieved text, not its score.
     normalized = question.casefold().replace("’", "'")
     if not (_RESET_REQUEST.search(normalized) and _INBOX_UNAVAILABLE.search(normalized)):
-        return _support_action_gap(question)
+        return _support_action_gap(question) or _refund_timing_gap(normalized, chunks)
 
     docs = [chunk.text.casefold().replace("’", "'") for chunk in chunks]
     for text in docs:
