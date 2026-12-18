@@ -313,13 +313,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise RuntimeError("Webhook claim did not include a lease token")
         try:
             result = service.query(event.message, 4)
-            review = result.confidence < config.low_confidence_threshold
+            review = result.review_reason is not None
             response = WebhookResponse(
                 status="human_review" if review else "answered",
                 ticket_id=event.ticket_id,
                 answer=None if review else result.answer,
                 confidence=result.confidence,
                 human_review=review,
+                review_reason=result.review_reason,
             )
             committed = repository.complete_webhook(
                 idempotency_key, claim.lease_token, response.model_dump()

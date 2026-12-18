@@ -79,6 +79,178 @@ def test_ingest_list_query_and_citations(client):
     assert "knowledge base" in body["answer"]
 
 
+@pytest.fixture
+def reset_code_docs(client):
+    response = client.post(
+        "/documents",
+        json={
+            "title": "Reset your password",
+            "content": "Reset codes go to your account email.",
+            "source": "kb://reset-code",
+        },
+        headers=API_HEADERS,
+    )
+    assert response.status_code == 201
+
+
+def test_webhook_hands_off_when_reset_inbox_is_unavailable(client, reset_code_docs):
+    response = client.post(
+        "/webhooks/support",
+        json={
+            "ticket_id": "T-reset-recovery",
+            "message": "I can't access the inbox for my password reset code. How do I recover my account?",
+        },
+        headers={**API_HEADERS, "Idempotency-Key": "reset-recovery"},
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "human_review"
+    assert response.json()["answer"] is None
+    assert response.json()["review_reason"] == (
+        "The docs explain where the reset code is sent, but don’t provide a "
+        "recovery path for customers who can’t access that inbox."
+    )
+
+
+def test_webhook_answers_where_reset_code_is_sent(client, reset_code_docs):
+    response = client.post(
+        "/webhooks/support",
+        json={
+            "ticket_id": "T-reset-destination",
+            "message": "Which email address gets my password reset code?",
+        },
+        headers={**API_HEADERS, "Idempotency-Key": "reset-destination"},
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "answered"
+    assert "Reset codes go to your account email." in response.json()["answer"]
+    assert response.json()["review_reason"] is None
+
+
+def test_webhook_answers_when_docs_cover_recovery_without_email(client, reset_code_docs):
+    document = client.post(
+        "/documents",
+        json={
+            "title": "Account recovery",
+            "content": "Use recovery codes without your account email.",
+            "source": "kb://account-recovery",
+        },
+        headers=API_HEADERS,
+    )
+    assert document.status_code == 201
+    response = client.post(
+        "/webhooks/support",
+        json={
+            "ticket_id": "T-reset-alternative",
+            "message": "I can't access my account email. How do I recover my account?",
+        },
+        headers={**API_HEADERS, "Idempotency-Key": "reset-alternative"},
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "answered"
+    assert "Use recovery codes without your account email." in response.json()["answer"]
+
+
+@pytest.fixture
+def appointment_docs(client):
+    response = client.post(
+        "/documents",
+        json={
+            "title": "View appointments",
+            "content": "View your appointment under Upcoming Visits.",
+            "source": "kb://appointments",
+        },
+        headers=API_HEADERS,
+    )
+    assert response.status_code == 201
+
+
+def test_webhook_hands_off_case_specific_action(client, appointment_docs):
+    response = client.post(
+        "/webhooks/support",
+        json={
+            "ticket_id": "T-appointment-change",
+            "message": "Could you move my Tuesday appointment to Thursday?",
+        },
+        headers={**API_HEADERS, "Idempotency-Key": "appointment-change"},
+    )
+    assert response.status_code == 200
+    result = response.json()
+    assert result["confidence"] > 0.01  # The fixture clears the retrieval gate.
+    assert result["status"] == "human_review"
+    assert result["answer"] is None
+    assert result["review_reason"] == (
+        "The retrieved docs don’t establish whether support can take the requested "
+        "action in this case: “move my Tuesday appointment to Thursday”."
+    )
+
+
+def test_webhook_answers_request_to_send_instructions(client, appointment_docs):
+    response = client.post(
+        "/webhooks/support",
+        json={
+            "ticket_id": "T-appointment-instructions",
+            "message": "Could you send me instructions for viewing my appointment?",
+        },
+        headers={**API_HEADERS, "Idempotency-Key": "appointment-instructions"},
+    )
+    assert response.status_code == 200
+    result = response.json()
+    assert result["status"] == "answered"
+    assert "View your appointment under Upcoming Visits." in result["answer"]
+    assert result["review_reason"] is None
+
+
+@pytest.fixture
+def refund_timing_docs(client):
+    response = client.post(
+        "/documents",
+        json={
+            "title": "Refund posting timeline",
+            "content": "Refunds usually post within five business days.",
+            "source": "kb://refund-timing",
+        },
+        headers=API_HEADERS,
+    )
+    assert response.status_code == 201
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Can you confirm when my refund will post?",
+        "The merchant issued the refund yesterday. Will it post before the weekend?",
+    ],
+)
+def test_webhook_hands_off_specific_refund_posting_date(client, refund_timing_docs, message):
+    response = client.post(
+        "/webhooks/support",
+        json={"ticket_id": "T-refund-date", "message": message},
+        headers={**API_HEADERS, "Idempotency-Key": "refund-date"},
+    )
+    assert response.status_code == 200
+    result = response.json()
+    assert result["confidence"] > 0.01  # A related timeline clears the retrieval gate.
+    assert result["status"] == "human_review"
+    assert result["answer"] is None
+    assert result["review_reason"] == (
+        "The docs describe the refund process but don’t establish when your bank "
+        "will post this specific refund."
+    )
+
+
+def test_webhook_answers_general_refund_timeline(client, refund_timing_docs):
+    response = client.post(
+        "/webhooks/support",
+        json={"ticket_id": "T-refund-timeline", "message": "When does my refund usually post?"},
+        headers={**API_HEADERS, "Idempotency-Key": "refund-timeline"},
+    )
+    assert response.status_code == 200
+    result = response.json()
+    assert result["status"] == "answered"
+    assert "Refunds usually post within five business days." in result["answer"]
+    assert result["review_reason"] is None
+
+
 def test_document_ingestion_replays_original_response(client):
     payload = {
         "title": "Refunds",
