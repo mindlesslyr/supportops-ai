@@ -14,7 +14,7 @@ def test_openai_provider_sets_limits(monkeypatch):
         def create(self, **kwargs):
             request_options.update(kwargs)
             return SimpleNamespace(
-                choices=[SimpleNamespace(message=SimpleNamespace(content="answer"))]
+                choices=[SimpleNamespace(message=SimpleNamespace(content="First fact [1]. Another fact [3][1][999]."))]
             )
 
     class FakeClient:
@@ -42,7 +42,11 @@ def test_openai_provider_sets_limits(monkeypatch):
         metadata={},
     )
 
-    assert provider.answer("Can I get a refund?", [chunk]) == "answer"
+    unused = chunk.model_copy(update={"chunk_id": "chunk-2"})
+    supporting = chunk.model_copy(update={"chunk_id": "chunk-3"})
+    result = provider.answer("Can I get a refund?", [chunk, unused, supporting])
+    assert result.text == "First fact. Another fact."
+    assert result.excerpts == [chunk, supporting]
     assert client_options["timeout"] == 12
     assert client_options["max_retries"] == 1
     assert request_options["max_completion_tokens"] == 300

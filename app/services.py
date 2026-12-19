@@ -177,6 +177,7 @@ class SupportService:
                 retrieved_chunks=chunks,
                 review_reason=review_reason or INSUFFICIENT_CONTEXT,
             )
+        answer = self.answers.answer(question, chunks)
         citations = [
             Citation(
                 document_id=chunk.document_id,
@@ -185,10 +186,10 @@ class SupportService:
                 chunk_id=chunk.chunk_id,
                 metadata=chunk.metadata,
             )
-            for chunk in chunks
+            for chunk in answer.excerpts
         ]
         return QueryResponse(
-            answer=self.answers.answer(question, chunks),
+            answer=answer.text,
             citations=citations,
             confidence=confidence,
             retrieved_chunks=chunks,

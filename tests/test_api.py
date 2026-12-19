@@ -251,6 +251,35 @@ def test_webhook_answers_general_refund_timeline(client, refund_timing_docs):
     assert result["review_reason"] is None
 
 
+@pytest.mark.parametrize(
+    ("question", "sources"),
+    [
+        ("Where can I download my invoice? I’m not asking for a refund.", {"kb://invoice"}),
+        ("Where can I download my invoice and how can I track my parcel?", {"kb://invoice", "kb://tracking"}),
+    ],
+)
+def test_direct_answer_cites_only_supporting_excerpts(client, question, sources):
+    documents = {
+        "kb://invoice": ("Invoice", "Download your invoice from Billing History."),
+        "kb://tracking": ("Parcel tracking", "Track your parcel with the carrier."),
+        "kb://refund": ("Refunds", "Request a refund within thirty days."),
+    }
+    for source, (title, text) in documents.items():
+        response = client.post(
+            "/documents", json={"title": title, "content": text, "source": source}, headers=API_HEADERS,
+        )
+        assert response.status_code == 201
+
+    response = client.post("/query", json={"question": question, "top_k": 3}, headers=API_HEADERS)
+    assert response.status_code == 200
+    result = response.json()
+    assert result["review_reason"] is None
+    assert {chunk["source"] for chunk in result["retrieved_chunks"]} == documents.keys()
+    assert {citation["source"] for citation in result["citations"]} == sources
+    for source, (_, text) in documents.items():
+        assert (text in result["answer"]) == (source in sources)
+
+
 def test_document_ingestion_replays_original_response(client):
     payload = {
         "title": "Refunds",

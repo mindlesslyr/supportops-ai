@@ -1,5 +1,6 @@
 import re
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
 from textwrap import shorten
 
 from app.schemas import RetrievedChunk
@@ -103,17 +104,61 @@ def evidence_gap(question: str, chunks: list[RetrievedChunk]) -> str | None:
     )
 
 
+@dataclass
+class GroundedAnswer:
+    text: str
+    excerpts: list[RetrievedChunk]
+
+
 class AnswerProvider(ABC):
     @abstractmethod
-    def answer(self, question: str, chunks: list[RetrievedChunk]) -> str: ...
+    def answer(self, question: str, chunks: list[RetrievedChunk]) -> GroundedAnswer: ...
+
+
+_REQUEST_START = re.compile(
+    r"^\s*(?:how|what|when|where|which|why|can|could|do|does|is|are|will|should|please)\b"
+)
+_CONTEXT_WORDS = {
+    "about", "after", "again", "also", "before", "could", "from", "have", "into",
+    "just", "more", "must", "only", "some", "that", "their", "them", "then",
+    "there", "these", "they", "this", "those", "want", "were", "what", "when",
+    "where", "which", "will", "with", "would", "your",
+}
+
+
+def _content_words(text: str) -> set[str]:
+    return {
+        word for word in re.findall(r"\b[a-z]{4,}\b", text.casefold())
+        if word not in _CONTEXT_WORDS
+    }
 
 
 class ContextAnswerProvider(AnswerProvider):
-    def answer(self, question: str, chunks: list[RetrievedChunk]) -> str:
+    def answer(self, question: str, chunks: list[RetrievedChunk]) -> GroundedAnswer:
         if not chunks:
-            return "I don't have enough information in the knowledge base to answer that."
-        excerpts = " ".join(chunk.text for chunk in chunks[:3])
-        return f"Based on the support knowledge base: {excerpts}"
+            return GroundedAnswer("I don't have enough information in the knowledge base to answer that.", [])
+
+        # Extractive answers quote the best-matching excerpt per requested part.
+        # Prefer explicit question sentences over background when both appear.
+        sentences = re.findall(r"[^.!?]+[.!?]?", question.casefold())
+        requests = [s for s in sentences if s.endswith("?") or _REQUEST_START.match(s)]
+        clauses = (part for sentence in requests or sentences for part in re.split(r"\band\b", sentence))
+        words_by_chunk = [_content_words(chunk.text) for chunk in chunks]
+        words_by_title = [_content_words(chunk.title) for chunk in chunks]
+        selected: dict[str, RetrievedChunk] = {}
+        for clause in clauses:
+            words = _content_words(clause)
+            # Break text-overlap ties by topic, then by retrieval order.
+            best = max(
+                range(len(chunks)),
+                key=lambda i: (len(words & words_by_chunk[i]), len(words & words_by_title[i])),
+            )
+            if words & words_by_chunk[best]:
+                selected[chunks[best].chunk_id] = chunks[best]
+
+        excerpts = list(selected.values()) or chunks[:1]
+        text = " ".join(chunk.text for chunk in excerpts)
+        return GroundedAnswer(f"Based on the support knowledge base: {text}", excerpts)
 
 
 class OpenAIAnswerProvider(AnswerProvider):
@@ -137,7 +182,7 @@ class OpenAIAnswerProvider(AnswerProvider):
         self.model = model
         self.max_output_tokens = max_output_tokens
 
-    def answer(self, question: str, chunks: list[RetrievedChunk]) -> str:
+    def answer(self, question: str, chunks: list[RetrievedChunk]) -> GroundedAnswer:
         context = "\n\n".join(
             f"[{index + 1}] {chunk.text}" for index, chunk in enumerate(chunks)
         )
@@ -150,7 +195,9 @@ class OpenAIAnswerProvider(AnswerProvider):
                     "role": "system",
                     "content": (
                         "Answer only from the supplied context. "
-                        "Say when context is insufficient."
+                        "Say when context is insufficient. After each factual claim, "
+                        "cite only the excerpts that support it using their numbered markers "
+                        "(e.g. [1][3]). Do not cite merely related excerpts."
                     ),
                 },
                 {
@@ -159,4 +206,9 @@ class OpenAIAnswerProvider(AnswerProvider):
                 },
             ],
         )
-        return response.choices[0].message.content or ""
+        text = response.choices[0].message.content or ""
+        markers = re.findall(r"\[([0-9]{1,6})\]", text)
+        indexes = dict.fromkeys(int(marker) - 1 for marker in markers)
+        excerpts = [chunks[i] for i in indexes if 0 <= i < len(chunks)]
+        text = re.sub(r"[ \t]*\[[0-9]{1,6}\]", "", text).strip()
+        return GroundedAnswer(text, excerpts)
