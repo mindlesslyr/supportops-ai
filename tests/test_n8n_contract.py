@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import json
 import os
+import subprocess
 import uuid
 
 import httpx
@@ -108,3 +109,93 @@ def test_api_rejects_a_body_changed_after_signing():
 
     assert response.status_code == 401
     assert response.json()["detail"]["code"] == "invalid_signature"
+
+
+def queue_sql(query: str) -> str:
+    return subprocess.check_output(
+        ["docker", "exec", required_env("CONTRACT_POSTGRES_CONTAINER"),
+         "psql", "-U", "n8n", "-d", "supportops_review", "-v", "ON_ERROR_STOP=1", "-Atc", query],
+        text=True,
+    ).strip()
+
+
+class LoseSuccessfulResponse(httpx.HTTPTransport):
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        # Run the real workflow, then simulate losing its response after commit.
+        response = super().handle_request(request)
+        try:
+            assert response.status_code == 200, response.read()
+            response.read()
+        finally:
+            response.close()
+        raise httpx.ReadTimeout("simulated lost response after queue write", request=request)
+
+
+def test_n8n_writes_review_queue_once_per_handoff():
+    excerpt = "The password reset code is sent to the email inbox on your account."
+    doc = httpx.post(
+        f"{API_URL}/documents",
+        json={"title": "Reset code", "content": excerpt, "source": "kb://synthetic-reset"},
+        headers={"X-API-Key": required_env("CONTRACT_API_KEY")},
+        timeout=30,
+    )
+    doc.raise_for_status()
+    original = "I can’t access the email inbox for my password reset code. How do I recover my account?"
+    reason = (
+        "The docs explain where the reset code is sent, but don’t provide a "
+        "recovery path for customers who can’t access that inbox."
+    )
+
+    def send(suffix, question, transport=None):
+        with httpx.Client(transport=transport, trust_env=False, timeout=30) as client:
+            return client.post(
+                f"{N8N_URL}/webhook/support-ticket",
+                json={"ticket_id": suffix, "message": question},
+                headers={
+                    "X-SupportOps-Inbound-Token": required_env("N8N_INBOUND_TOKEN"),
+                    "Idempotency-Key": f"queue-{suffix}",
+                },
+            )
+
+    def rows():
+        return json.loads(queue_sql("""
+            SELECT COALESCE(json_agg(r ORDER BY ticket_id), '[]')
+              FROM review_tickets r WHERE ticket_id LIKE 'QUEUE-%';
+        """))
+
+    assert rows() == []
+    answer = send("QUEUE-ANSWER", "Where is my password reset code sent?")
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["status"] == "answered"
+    assert rows() == []
+
+    with pytest.raises(httpx.ReadTimeout):
+        send("QUEUE-FIRST", original, LoseSuccessfulResponse())
+    first, = rows()
+    assert first["question"] == original
+    assert first["reason"] == reason
+    assert first["excerpts"] == [{
+        "title": "Reset code", "source": "kb://synthetic-reset", "text": excerpt,
+    }]
+
+    for _ in range(2):
+        replay = send("QUEUE-FIRST", original)
+        assert replay.status_code == 200, replay.text
+        assert replay.json()["handoff_id"] == first["handoff_id"]
+        assert rows() == [first]
+
+    second = send("QUEUE-SECOND", original)
+    assert second.status_code == 200, second.text
+    assert second.json()["handoff_id"] != first["handoff_id"]
+    assert [r["handoff_id"] for r in rows()] == [first["handoff_id"], second.json()["handoff_id"]]
+
+    queue_sql("ALTER TABLE review_tickets RENAME TO unavailable_review_tickets")
+    try:
+        failed = send("QUEUE-FAILED", original)
+        assert failed.status_code >= 500, failed.text
+    finally:
+        queue_sql("ALTER TABLE unavailable_review_tickets RENAME TO review_tickets")
+    assert len(rows()) == 2
+    recovered = send("QUEUE-FAILED", original)
+    assert recovered.status_code == 200, recovered.text
+    assert len(rows()) == 3

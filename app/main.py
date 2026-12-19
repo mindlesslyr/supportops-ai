@@ -22,6 +22,7 @@ from app.schemas import (
     FeedbackRead,
     QueryRequest,
     QueryResponse,
+    ReviewExcerpt,
     SupportWebhook,
     WebhookResponse,
 )
@@ -314,6 +315,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             result = service.query(event.message, 4)
             review = result.review_reason is not None
+            excerpts = None
+            if review:
+                excerpts = [
+                    ReviewExcerpt(title=chunk.title, source=chunk.source, text=chunk.text)
+                    for chunk in result.retrieved_chunks
+                    if chunk.score > 0 and chunk.score >= config.low_confidence_threshold
+                ]
             response = WebhookResponse(
                 status="human_review" if review else "answered",
                 ticket_id=event.ticket_id,
@@ -321,6 +329,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 confidence=result.confidence,
                 human_review=review,
                 review_reason=result.review_reason,
+                handoff_id=hashlib.sha256(idempotency_key.encode()).hexdigest() if review else None,
+                review_excerpts=excerpts,
             )
             committed = repository.complete_webhook(
                 idempotency_key, claim.lease_token, response.model_dump()

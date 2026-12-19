@@ -3,7 +3,7 @@
 <img src="assets/supportops-ai-logo.png" alt="SupportOps AI logo" width="128">
 
 A local-first support automation MVP for document ingestion, Qdrant retrieval, grounded answers, feedback, and signed idempotent support webhooks.
-This is an MVP. The webhook can flag a ticket as `human_review`; the bundled n8n workflow returns that status but doesn’t create or assign a review ticket.
+This is an MVP. On `human_review`, the bundled n8n workflow saves a ticket to one configured Postgres review queue. It does not assign tickets or notify reviewers. No live review queue is configured.
 
 Want to help? See [Contributing](CONTRIBUTING.md).
 
@@ -115,6 +115,10 @@ docker compose exec n8n n8n import:workflow \
 
 Open **SupportOps AI - Support Webhook** in n8n, review its nodes, and activate it. The public n8n webhook requires both `X-SupportOps-Inbound-Token` and `Idempotency-Key`; retries must reuse the same idempotency key.
 
+For review delivery, apply `n8n/review-queue.sql` to the selected Postgres database and select its **SupportOps Review Queue** credential in the **Queue Review Ticket** node before publishing. The disposable test below does this automatically for local synthetic data. Until a queue is configured, handoffs through n8n fail instead of claiming delivery; answers bypass the queue. Each review row stores the original question, relevant excerpts (an empty list if none clear the retrieval threshold), and the handoff reason. Restrict access to this database: real questions and excerpts may contain private data.
+
+The API saves the handoff ID and excerpts with its idempotent routing response; the API response alone does not mean the ticket was delivered. n8n acknowledges a handoff only after Postgres succeeds, and Postgres uses the handoff ID as its primary key. If a request fails or times out, resend the same payload with the same idempotency key. Historical handoffs cached before this feature don't have a queue payload and aren't backfilled.
+
 ### Disposable n8n contract test
 
 Run the opt-in integration test with one command:
@@ -123,14 +127,17 @@ Run the opt-in integration test with one command:
 ./scripts/run-n8n-contract-test.sh
 ```
 
-The script starts an isolated Compose project on ports `18000`, `16333`, and `15678`, imports and publishes the versioned workflow, waits for the production webhook to register, and verifies:
+With the development dependencies installed in `.venv`, the script starts a fresh local Compose project on ports `18000`, `16333`, and `15678`. It creates a disposable `supportops_review` Postgres database, configures the workflow credential inside n8n, imports and publishes the workflow, and waits for the production webhook to register. With synthetic data only, it verifies:
 
 - the happy path travels through n8n and reaches the API;
 - replaying the same idempotency key returns the same response;
 - missing inbound tokens and idempotency keys fail;
-- a body changed after signing is rejected by the API.
+- a body changed after signing is rejected by the API;
+- a normal answer leaves the review queue empty, and a handoff stores the original question, relevant excerpts, and the reason;
+- simulating a lost response after a successful write, then retrying the same handoff, leaves exactly one row; two distinct handoffs leave two rows;
+- an unavailable queue returns an error rather than acknowledging delivery, and retrying after recovery creates the missing row.
 
-It uses disposable placeholder secrets and removes its containers and volumes when finished. Set `KEEP_CONTRACT_STACK=1` to retain the isolated stack after a failed run. The normal pytest suite skips this integration module unless `RUN_N8N_CONTRACT=1` is set.
+It generates disposable credentials and removes its containers and volumes when finished. To retain the isolated stack for inspection, use `KEEP_CONTRACT_STACK=1 CONTRACT_PROJECT_NAME=supportops-review-test`. The normal pytest suite skips this integration module unless `RUN_N8N_CONTRACT=1` is set.
 
 Development ports are bound only to `127.0.0.1`: API 8000, Qdrant 6333, and n8n 5678. Compose refuses to start without API, webhook, inbound n8n, database, and n8n encryption secrets. Healthchecks and dependency conditions make Qdrant/Postgres/API startup ordered. The imported `n8n/supportops-workflow.json` first requires `X-SupportOps-Inbound-Token`, then signs the exact forwarded body and sends the API key. The inbound token is independent from the API key and webhook-signing secret.
 

@@ -97,6 +97,12 @@ class SupportWebhook(BaseModel):
     _validate_metadata = field_validator("metadata")(_bounded_metadata)
 
 
+class ReviewExcerpt(BaseModel):
+    title: str
+    source: str
+    text: str
+
+
 class WebhookResponse(BaseModel):
     status: str
     ticket_id: str
@@ -104,3 +110,5 @@ class WebhookResponse(BaseModel):
     confidence: float | None = None
     human_review: bool = False
     review_reason: str | None = None
+    handoff_id: str | None = None
+    review_excerpts: list[ReviewExcerpt] | None = None

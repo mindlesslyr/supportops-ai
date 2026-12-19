@@ -2,20 +2,23 @@
 set -euo pipefail
 
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-PROJECT_NAME=${CONTRACT_PROJECT_NAME:-supportops-contract}
+PROJECT_NAME=${CONTRACT_PROJECT_NAME:-supportops-contract-$(python3 -c 'import secrets; print(secrets.token_hex(6))')}
 API_PORT=${CONTRACT_API_PORT:-18000}
 QDRANT_PORT=${CONTRACT_QDRANT_PORT:-16333}
 N8N_PORT=${CONTRACT_N8N_PORT:-15678}
 
-export API_KEY=contract-api-key-placeholder
-export WEBHOOK_SECRET=contract-webhook-secret-placeholder
-export N8N_INBOUND_TOKEN=contract-inbound-token-placeholder
-export N8N_DB_PASSWORD=contract-db-password-placeholder
-export N8N_ENCRYPTION_KEY=contract-encryption-key-placeholder-32-bytes
+
+random_secret() { python3 -c 'import secrets; print(secrets.token_hex(32))'; }
+export API_KEY=$(random_secret)
+export WEBHOOK_SECRET=$(random_secret)
+export N8N_INBOUND_TOKEN=$(random_secret)
+export N8N_DB_PASSWORD=$(random_secret)
+export N8N_ENCRYPTION_KEY=$(random_secret)
+export ANSWER_PROVIDER=context EMBEDDING_BACKEND=hash
 export API_PORT QDRANT_PORT N8N_PORT
 
 compose() {
-  docker compose --project-name "$PROJECT_NAME" "$@"
+  docker compose --env-file /dev/null --project-name "$PROJECT_NAME" "$@"
 }
 
 cleanup() {
@@ -76,11 +79,37 @@ wait_for_webhook() {
 }
 
 cd "$ROOT_DIR"
-compose down --volumes --remove-orphans >/dev/null 2>&1 || true
+if [[ -n $(docker ps -aq --filter "label=com.docker.compose.project=$PROJECT_NAME") ||
+      -n $(docker volume ls -q --filter "label=com.docker.compose.project=$PROJECT_NAME") ]]; then
+  printf 'Refusing to reuse existing Compose project %s.\n' "$PROJECT_NAME" >&2
+  trap - EXIT INT TERM
+  exit 1
+fi
 compose up --detach --build
 
 wait_for_url "http://127.0.0.1:${API_PORT}/ready" 200 "SupportOps API"
 wait_for_url "http://127.0.0.1:${N8N_PORT}/healthz" 200 "n8n"
+
+compose exec -T postgres createdb -U n8n supportops_review
+compose exec -T postgres psql -U n8n -d supportops_review -v ON_ERROR_STOP=1 \
+  < n8n/review-queue.sql
+compose exec -T n8n sh -eu -c '
+  dir=$(mktemp -d)
+  trap '\''rm -rf -- "$dir"'\'' EXIT
+  node - "$dir/credential.json" <<'\''JS'\''
+const { writeFileSync } = require("node:fs");
+writeFileSync(process.argv[2], JSON.stringify([{
+  id: "supportopsReviewQueue",
+  name: "SupportOps Review Queue",
+  type: "postgres",
+  data: {
+    host: "postgres", port: 5432, database: "supportops_review", user: "n8n",
+    password: process.env.DB_POSTGRESDB_PASSWORD, ssl: "disable",
+  },
+}]), { mode: 0o600 });
+JS
+  n8n import:credentials --input="$dir/credential.json"
+'
 
 compose exec -T n8n n8n import:workflow --input=/workflows/supportops-workflow.json
 workflow_id=$(compose exec -T postgres psql -U n8n -d n8n -Atc \
@@ -97,6 +126,7 @@ wait_for_url "http://127.0.0.1:${N8N_PORT}/healthz" 200 "published n8n workflow"
 wait_for_webhook
 
 RUN_N8N_CONTRACT=1 \
+CONTRACT_POSTGRES_CONTAINER="$(compose ps -q postgres)" \
 N8N_URL="http://127.0.0.1:${N8N_PORT}" \
 API_URL="http://127.0.0.1:${API_PORT}" \
 CONTRACT_API_KEY="$API_KEY" \

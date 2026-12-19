@@ -58,21 +58,61 @@
       "position": [880, 300]
     },
     {
-      "parameters": {"respondWith": "json", "responseBody": "={{ $json }}"},
+      "parameters": {
+        "conditions": {
+          "options": {"typeValidation": "strict"},
+          "conditions": [{"leftValue": "={{ $json.human_review }}", "operator": {"type": "boolean", "operation": "true", "singleValue": true}}],
+          "combinator": "and"
+        }
+      },
+      "id": "6",
+      "name": "Needs Human Review",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1100, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const { handoff_id, ticket_id, review_reason, review_excerpts } = $input.first().json;\nif (!handoff_id || !review_reason || !Array.isArray(review_excerpts)) {\n  throw new Error('SupportOps did not return a complete handoff');\n}\nconst { message } = JSON.parse($('Sign Request').first().json.bodyRaw);\nconst ticket = { handoff_id, ticket_id, question: message, reason: review_reason, excerpts: review_excerpts };\n// One base64 parameter keeps commas and Unicode out of n8n's parameter-list parser.\nreturn [{ json: { ticket: Buffer.from(JSON.stringify(ticket), 'utf8').toString('base64') } }];"
+      },
+      "id": "7",
+      "name": "Prepare Review Ticket",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1310, 190]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH payload AS (\n  SELECT convert_from(decode($1, 'base64'), 'UTF8')::jsonb AS ticket\n), queued AS (\n  INSERT INTO review_tickets (handoff_id, ticket_id, question, reason, excerpts)\n  SELECT ticket->>'handoff_id', ticket->>'ticket_id', ticket->>'question', ticket->>'reason', ticket->'excerpts'\n  FROM payload\n  ON CONFLICT (handoff_id) DO NOTHING\n)\nSELECT ticket->>'handoff_id' AS handoff_id FROM payload;",
+        "options": {"queryReplacement": "={{ $json.ticket }}"}
+      },
+      "credentials": {"postgres": {"id": "supportopsReviewQueue", "name": "SupportOps Review Queue"}},
+      "id": "8",
+      "name": "Queue Review Ticket",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [1520, 190]
+    },
+    {
+      "parameters": {"respondWith": "json", "responseBody": "={{ Object.fromEntries(Object.entries($('Ask SupportOps AI').first().json).filter(([key]) => key !== 'review_excerpts')) }}"},
       "id": "4",
       "name": "Return Result",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.4,
-      "position": [1100, 300]
+      "position": [1740, 300]
     }
   ],
   "connections": {
     "Support Ticket Webhook": {"main": [[{"node": "Authenticate Caller", "type": "main", "index": 0}]]},
     "Authenticate Caller": {"main": [[{"node": "Sign Request", "type": "main", "index": 0}]]},
     "Sign Request": {"main": [[{"node": "Ask SupportOps AI", "type": "main", "index": 0}]]},
-    "Ask SupportOps AI": {"main": [[{"node": "Return Result", "type": "main", "index": 0}]]}
+    "Ask SupportOps AI": {"main": [[{"node": "Needs Human Review", "type": "main", "index": 0}]]},
+    "Needs Human Review": {"main": [[{"node": "Prepare Review Ticket", "type": "main", "index": 0}], [{"node": "Return Result", "type": "main", "index": 0}]]},
+    "Prepare Review Ticket": {"main": [[{"node": "Queue Review Ticket", "type": "main", "index": 0}]]},
+    "Queue Review Ticket": {"main": [[{"node": "Return Result", "type": "main", "index": 0}]]}
   },
   "active": false,
   "settings": {"executionOrder": "v1"},
-  "versionId": "00000000-0000-4000-8000-000000000001"
+  "versionId": "00000000-0000-4000-8000-000000000002"
 }
